@@ -36,10 +36,17 @@ struct Clean: ParsableCommand {
     
     @Flag(name: .shortAndLong, help: "Show extra logging for debugging purposes.")
     private var verbose: Bool = false
-    
+
+    @Flag(name: .customLong("whats-new"), help: "Show what's new in this version, then exit.")
+    private var whatsNew: Bool = false
+
     // MARK: Main run -
 
     mutating func run() throws {
+        if whatsNew {
+            ReleaseNotes.currentScreenLines(columns: terminalSize().columns).forEach { customPrint($0) }
+            return
+        }
         TerminalFocus.captureCurrentTerminal()
         guard try deleteAll() else {
             isDone = true
@@ -162,6 +169,14 @@ struct Clean: ParsableCommand {
             option = shortOption
             return [try OptionInput(value: option)]
         } else {
+            // First interactive run after an upgrade: show what's new before the menu (never with `-d`, `all` or a pipe).
+            if isatty(STDIN_FILENO) != 0, isatty(STDOUT_FILENO) != 0 {
+                ReleaseNotes.showIfUpgraded(
+                    columns: terminalSize().columns,
+                    print: { $0.forEach { customPrint($0) } },
+                    waitForKey: { Prompt().pressAnyKey() }
+                )
+            }
             guard let snapshot = try makeMenuSnapshot(showLoader: true) else { throw "Unable to read system storage info" }
             // Measuring sizes can take a while: tell the user the menu is ready.
             sendNotification(message: "Choose what to clean", sound: NotificationSound.menuReadyStyle)

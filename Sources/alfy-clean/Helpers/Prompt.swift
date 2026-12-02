@@ -67,6 +67,16 @@ final class Prompt {
     
     /// Prints a question on standard output, then reads a Yes/No answer
     /// from standard input. It keeps reading until it reads a valid answer
+    /// Waits for one key, with no Enter needed, and discards what's left of a multi-byte key (an arrow key sends
+    /// three bytes) so the next screen doesn't read the rest. Without a terminal it waits for a line instead.
+    func pressAnyKey() {
+        if TestableReadLineFunction == nil, isatty(STDIN_FILENO) == 1, readSingleKeyInRawMode() != nil {
+            tcflush(STDIN_FILENO, TCIFLUSH)
+            return
+        }
+        _ = customReadline(true)
+    }
+
     /// - returns: true if it read a Yes, false if it read a No
     public func yesNo(_ question: String? = nil, defaultAnswer: Bool? = nil) -> Bool {
         
@@ -538,7 +548,7 @@ private func readTerminalKey() -> TerminalKey {
 }
 
 /// Terminal size, with a safe default when it can't be read.
-private func terminalSize() -> (rows: Int, columns: Int) {
+func terminalSize() -> (rows: Int, columns: Int) {
     var size = winsize()
     guard ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0, size.ws_row > 0, size.ws_col > 0 else {
         return (24, 80)
