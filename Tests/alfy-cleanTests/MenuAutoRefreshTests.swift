@@ -2,24 +2,6 @@ import XCTest
 @testable import alfy_clean
 
 final class MenuAutoRefreshTests: XCTestCase {
-    // MARK: Timing
-
-    func testRefreshIsNotDueBeforeTheInterval() {
-        let last = Date(timeIntervalSince1970: 1_000)
-        XCTAssertFalse(isRefreshDue(lastMeasured: last, now: last.addingTimeInterval(3599), interval: 3600, isRunning: false))
-    }
-
-    func testRefreshIsDueAtAndAfterTheInterval() {
-        let last = Date(timeIntervalSince1970: 1_000)
-        XCTAssertTrue(isRefreshDue(lastMeasured: last, now: last.addingTimeInterval(3600), interval: 3600, isRunning: false))
-        XCTAssertTrue(isRefreshDue(lastMeasured: last, now: last.addingTimeInterval(9000), interval: 3600, isRunning: false))
-    }
-
-    func testRefreshIsNeverDueWhileOneRuns() {
-        let last = Date(timeIntervalSince1970: 1_000)
-        XCTAssertFalse(isRefreshDue(lastMeasured: last, now: last.addingTimeInterval(99_999), interval: 3600, isRunning: true))
-    }
-
     // MARK: Remap
 
     func testTicksAndFocusFollowTheOptionAcrossReorder() {
@@ -45,24 +27,6 @@ final class MenuAutoRefreshTests: XCTestCase {
         XCTAssertEqual(result.focused, 1)
         XCTAssertTrue(result.selected.isEmpty)
         XCTAssertEqual(remap(selected: [], focused: 1, from: [10, 20, 30], to: [20, 30, 40]).focused, 0)
-    }
-
-    // MARK: Notification
-
-    func testNotificationShowsPositiveDelta() {
-        XCTAssertEqual(refreshNotificationMessage(busyBefore: 400_000_000_000, busyAfter: 403_200_000_000),
-                       "Sizes refreshed — busy 403.2 GB (+3.2 GB since last)")
-    }
-
-    func testNotificationShowsNegativeDelta() {
-        XCTAssertEqual(refreshNotificationMessage(busyBefore: 401_100_000_000, busyAfter: 400_000_000_000),
-                       "Sizes refreshed — busy 400.0 GB (−1.1 GB since last)")
-    }
-
-    func testNotificationShowsZeroDelta() {
-        XCTAssertEqual(refreshNotificationMessage(busyBefore: 400_000_000_000, busyAfter: 400_000_000_000),
-                       "Sizes refreshed — busy 400.0 GB (±0 GB since last)")
-        XCTAssertTrue(refreshNotificationMessage(busyBefore: 400_000_000_000, busyAfter: 400_010_000_000).contains("±0 GB"))
     }
 
     // MARK: Hint line
@@ -108,17 +72,16 @@ final class MenuAutoRefreshTests: XCTestCase {
         MenuSnapshot(ids: ids, rows: ids.map { row("R\($0)") }, question: "Q", busyBytes: busy, measuredAt: date)
     }
 
-    func testControllerRefreshSwapsSnapshotRemapsAndNotifiesOnce() {
+    func testControllerRefreshSwapsSnapshotAndRemaps() {
         let start = Date(timeIntervalSince1970: 0)
         var clock = start
         let next = snapshot([30, 10, 20], busy: 5, at: start)
-        var notified: [(UInt64, UInt64)] = []
-        let config = MenuAutoRefresh(measure: { next }, didRefresh: { notified.append(($0.busyBytes, $1.busyBytes)) })
+        let config = MenuAutoRefresh(measure: { next })
         let controller = MenuRefreshController(snapshot: snapshot([10, 20, 30], busy: 1, at: start), config: config, now: { clock })
         var focused = 1
         var selected: Set<Int> = [0]
 
-        XCTAssertFalse(controller.tick(focused: &focused, selected: &selected))   // not due yet
+        XCTAssertFalse(controller.tick(focused: &focused, selected: &selected))
         XCTAssertTrue(controller.startRefresh())
         XCTAssertFalse(controller.startRefresh())                                  // already running
         XCTAssertTrue(controller.isRefreshing)
@@ -133,7 +96,21 @@ final class MenuAutoRefreshTests: XCTestCase {
         XCTAssertEqual(controller.snapshot.ids, [30, 10, 20])
         XCTAssertEqual(selected, [1])        // option 10 moved from 0 to 1
         XCTAssertEqual(focused, 2)           // option 20 moved from 1 to 2
-        XCTAssertEqual(notified.count, 1)
+    }
+
+    func testNoAutomaticRefreshHoweverMuchTimePasses() {
+        let start = Date(timeIntervalSince1970: 0)
+        var clock = start
+        var measureCalls = 0
+        let config = MenuAutoRefresh(measure: { measureCalls += 1; return nil })
+        let controller = MenuRefreshController(snapshot: snapshot([1], busy: 1, at: start), config: config, now: { clock })
+        var focused = 0
+        var selected: Set<Int> = []
+
+        clock = start.addingTimeInterval(100_000)
+        XCTAssertFalse(controller.tick(focused: &focused, selected: &selected))
+        XCTAssertFalse(controller.isRefreshing)
+        XCTAssertEqual(measureCalls, 0)
     }
 
     // MARK: Refresh loader
@@ -164,7 +141,7 @@ final class MenuAutoRefreshTests: XCTestCase {
         let start = Date(timeIntervalSince1970: 0)
         var clock = start
         let gate = DispatchSemaphore(value: 0)
-        let config = MenuAutoRefresh(measure: { gate.wait(); return nil }, didRefresh: { _, _ in })
+        let config = MenuAutoRefresh(measure: { gate.wait(); return nil })
         let controller = MenuRefreshController(snapshot: snapshot([1], busy: 1, at: start), config: config, now: { clock })
         var focused = 0
         var selected: Set<Int> = []

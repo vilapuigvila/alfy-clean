@@ -165,14 +165,9 @@ struct Clean: ParsableCommand {
             guard let snapshot = try makeMenuSnapshot(showLoader: true) else { throw "Unable to read system storage info" }
             // Measuring sizes can take a while: tell the user the menu is ready.
             sendNotification(message: "Choose what to clean", sound: NotificationSound.menuReadyStyle)
-            // The open menu re-measures itself (hourly, or on `r`); the background measurement stays silent.
+            // The open menu re-measures only on `r`; the background measurement stays silent.
             let measurer = self
-            let autoRefresh = MenuAutoRefresh(
-                measure: { try? measurer.makeMenuSnapshot(showLoader: false) ?? nil },
-                didRefresh: { old, new in
-                    measurer.sendNotification(message: refreshNotificationMessage(busyBefore: old.busyBytes, busyAfter: new.busyBytes))
-                }
-            )
+            let autoRefresh = MenuAutoRefresh(measure: { try? measurer.makeMenuSnapshot(showLoader: false) ?? nil })
             let picked = Prompt().checkboxTable(snapshot, autoRefresh: autoRefresh)
             // Run in menu-definition order, not size order.
             let inputs = picked.compactMap { OptionInput(rawValue: $0) }.sorted { $0.rawValue < $1.rawValue }

@@ -242,7 +242,7 @@ final class Prompt {
         return picked ?? lineInputCheckboxTable(rows, question: question)
     }
 
-    /// The main menu: like `checkboxTable`, but it re-measures itself in the background (hourly or on `r`) and
+    /// The main menu: like `checkboxTable`, but it re-measures in the background on `r` and
     /// keeps ticks and focus on the same options. Returns the picked option ids.
     func checkboxTable(_ snapshot: MenuSnapshot, autoRefresh: MenuAutoRefresh?) -> [Int] {
         guard !snapshot.rows.isEmpty else { return [] }
@@ -254,15 +254,30 @@ final class Prompt {
         }
 
         let controller = MenuRefreshController(snapshot: snapshot, config: autoRefresh)
+        // RAM column: sampled once now, then every 60 s on the key loop's tick (`ps` takes ~20-50 ms), independent
+        // of the disk-size refresh.
+        var ram = MemoryStats.sample()
+        var ramSampledAt = Date()
         let hooks = SelectionLoopHooks(
             count: { controller.snapshot.rows.count },
-            onTick: { focused, selected in controller.tick(focused: &focused, selected: &selected) },
+            onTick: { focused, selected in
+                let diskChanged = controller.tick(focused: &focused, selected: &selected)
+                var ramChanged = false
+                if Date().timeIntervalSince(ramSampledAt) >= 60 {
+                    ramSampledAt = Date()
+                    if let fresh = MemoryStats.sample(), fresh != ram {
+                        ram = fresh
+                        ramChanged = true
+                    }
+                }
+                return diskChanged || ramChanged
+            },
             onKey: { byte in byte == CharacterKey.r && controller.startRefresh() },
             pollMilliseconds: { controller.pollMilliseconds }
         )
         let picked = runSelectionLoop(count: snapshot.rows.count, hooks: hooks) { focusedIndex, selectedIndexes in
             let current = controller.snapshot
-            return CheckboxTableLayout(rows: current.rows, question: current.question, size: terminalSize(), status: controller.status, loader: controller.loaderLine)
+            return CheckboxTableLayout(rows: current.rows, question: current.question, size: terminalSize(), status: controller.status, loader: controller.loaderLine, ram: ram)
                 .lines(focused: focusedIndex, selected: selectedIndexes)
         }
         guard let picked else {

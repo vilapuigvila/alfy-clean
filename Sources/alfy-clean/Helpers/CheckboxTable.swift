@@ -75,6 +75,8 @@ struct CheckboxTableLayout {
     var status: String? = nil
     /// While a refresh runs: an animated loader line shown instead of the key hint (keys stay listed after it).
     var loader: String? = nil
+    /// Live RAM figures for a third column on the right; nil (or too narrow a terminal) keeps today's layout exactly.
+    var ram: MemoryStats? = nil
 
     private enum InspectorStyle { case roomy, compact, minimal }
     private typealias Level = (fullQuestion: Bool, headings: Bool, inspector: InspectorStyle)
@@ -85,15 +87,35 @@ struct CheckboxTableLayout {
     private typealias C = Print.Color
     private typealias Cell = (text: String, visible: Int)
 
+    /// Frame width cap: 124 as always, 160 only while the RAM column is shown.
+    private static let normalCap = 124
+    private static let wideCap = 160
+    private let ramWidth = 30
+    private let inspectorMinimum = 43
+
     /// The list column fits its longest row, so names are not cut short. The inspector keeps at least 43 columns.
-    private var listWidth: Int {
-        let outer = max(min(size.columns, 124) - 1, 44)
+    private func listWidth(cap: Int) -> Int {
+        let outer = max(min(size.columns, cap) - 1, 44)
         let width = outer - 4
         let sizeWidth = max(rows.map { $0.size.count }.max() ?? 0, 6)
         let longestName = rows.map { $0.name.count }.max() ?? 0
         let needed = 4 + 2 + longestName + 2 + sizeWidth + 2 + 1     // "❯ ☐ " + name + gap + size + gap + dot
         return min(max(44, needed), max(width - 44, 44))
     }
+
+    /// Frame width and list width. The RAM column is only shown when list + inspector minimum + RAM fit at the wide
+    /// cap; otherwise everything is measured with the old cap, so such terminals look exactly as before.
+    private var metrics: (width: Int, listWidth: Int, showRAM: Bool) {
+        if ram != nil {
+            let width = max(min(size.columns, Self.wideCap) - 1, 44) - 4
+            let list = listWidth(cap: Self.wideCap)
+            if width >= sideBySideMinimum, width >= list + inspectorMinimum + 2 * separator.count + ramWidth {
+                return (width, list, true)
+            }
+        }
+        return (max(min(size.columns, Self.normalCap) - 1, 44) - 4, listWidth(cap: Self.normalCap), false)
+    }
+    private var listWidth: Int { metrics.listWidth }
     private let separator = " │ "
     /// Below this width the inspector is stacked under the list instead of beside it.
     private let sideBySideMinimum = 88
@@ -117,8 +139,7 @@ struct CheckboxTableLayout {
 
     private func build(_ level: Level, focused: Int, selected: Set<Int>) -> [String] {
         // The frame takes 4 columns: border + one space of padding on each side.
-        let outer = max(min(size.columns, 124) - 1, 44)
-        let width = outer - 4
+        let (width, listWidth, showRAM) = metrics
         let sideBySide = width >= sideBySideMinimum
         var out: [String] = []
         if level.fullQuestion { out.append("") }
@@ -137,7 +158,20 @@ struct CheckboxTableLayout {
         let list = listCells(focused: focused, selected: selected, showHeadings: level.headings)
         let row = rows[focused]
 
-        if sideBySide {
+        if sideBySide, showRAM, let ram {
+            let inspectorWidth = width - listWidth - 2 * separator.count - ramWidth
+            let inspector = inspectorLines(row, width: inspectorWidth, style: level.inspector)
+            let height = max(list.count, inspector.count)
+            let memory = ramLines(ram, width: ramWidth, maxLines: height)
+            for index in 0..<height {
+                let left: Cell = index < list.count ? list[index] : ("", 0)
+                let padding = String(repeating: " ", count: listWidth - left.visible)
+                let middle = index < inspector.count ? inspector[index] : ""
+                let middlePadding = String(repeating: " ", count: max(inspectorWidth - visibleCount(middle), 0))
+                let right = index < memory.count ? memory[index] : ""
+                out.append(left.text + padding + dim(separator) + middle + middlePadding + dim(separator) + right)
+            }
+        } else if sideBySide {
             let inspectorWidth = width - listWidth - separator.count
             let inspector = inspectorLines(row, width: inspectorWidth, style: level.inspector)
             for index in 0..<max(list.count, inspector.count) {
@@ -269,6 +303,52 @@ struct CheckboxTableLayout {
             }
         }
         return out
+    }
+
+    // MARK: RAM column
+
+    /// The Stats-style memory panel, cut from the bottom to `maxLines` so it never makes the frame taller.
+    private func ramLines(_ ram: MemoryStats, width: Int, maxLines: Int) -> [String] {
+        func gb(_ bytes: UInt64) -> String { String(format: "%.1f", Double(bytes) / 1_073_741_824) }
+        func pair(_ label: String, _ value: String) -> String {
+            dim(padRight(label, 11)) + padLeft(value, max(width - 11, 0))
+        }
+        let percent = ram.usedPercent
+        let color: C = percent >= 85 ? .red : (percent >= 60 ? .yellow : .green)
+        let barWidth = width
+        let filled = min(percent * barWidth / 100, barWidth)
+        let bar = paint(String(repeating: "█", count: filled), color) + dim(String(repeating: "░", count: barWidth - filled))
+        let pressure: (String, C)
+        switch ram.pressure {
+        case .normal: pressure = ("Normal", .green)
+        case .warning: pressure = ("Warning", .yellow)
+        case .critical: pressure = ("Critical", .red)
+        case .unknown: pressure = ("Unknown", .dim)
+        }
+
+        var out: [String] = [
+            paint("MEMORY", .cyan),
+            paint("\(percent)%", color) + "  " + fit("\(gb(ram.used)) / \(gb(ram.total)) GB", width - 6),
+            bar,
+        ]
+        out.append(dim(padRight("Pressure", 11)) + paint(pressure.0, pressure.1))
+        out.append("")
+        out.append(pair("App", "\(gb(ram.app)) GB"))
+        out.append(pair("Wired", "\(gb(ram.wired)) GB"))
+        out.append(pair("Compressed", "\(gb(ram.compressed)) GB"))
+        out.append(pair("Free", "\(gb(ram.free)) GB"))
+        out.append("")
+        let swap = ram.swapTotal > 0 ? "\(gb(ram.swapUsed)) / \(gb(ram.swapTotal)) GB" : "\(gb(ram.swapUsed)) GB"
+        out.append(pair("Swap", swap))
+        if !ram.topProcesses.isEmpty {
+            out.append("")
+            out.append(dim("TOP PROCESSES"))
+            for process in ram.topProcesses.prefix(5) {
+                let size = gb(process.bytes) + " GB"
+                out.append(padRight(fit(process.name, width - size.count - 1), width - size.count) + size)
+            }
+        }
+        return Array(out.prefix(maxLines))
     }
 
     // MARK: Footer
