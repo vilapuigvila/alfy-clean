@@ -10,6 +10,8 @@ alfy-clean is a command-line helper for macOS that frees disk space used by Xcod
 - An inspector for the focused row shows what the option does, what it deletes, whether it comes back and whether it asks first. A running total shows what the current selection will free.
 - Derived Data picker: lists each Xcode project's DerivedData folder, flags orphans (the project no longer exists) and finds project-local DerivedData folders under your home folder.
 - Item pickers for simulators (erase or delete), iOS DeviceSupport versions, simulator runtimes, folders in `~/Library/Caches`, and a scan for large system folders.
+- RAM column (Stats-style): on a terminal about 128 columns or wider, a third column shows memory usage, pressure, the App/Wired/Compressed/Free breakdown, swap and the top 5 processes, updated every 60 s. It is read-only and appears in the main menu only.
+- Press `r` in the main menu to re-measure disk sizes. Sizes are measured at start-up and on `r` only, never on a timer.
 - Free-space report after each cleanup, measured from the disk before and after.
 - A yes/no prompt before every deletion. It names what will be removed.
 - Non-interactive modes: `alfy-clean all` and `alfy-clean -d <n>`.
@@ -88,7 +90,7 @@ The binary is at `.build/release/alfy-clean`. Run it from there, or copy it to a
 alfy-clean              # interactive menu (the default)
 alfy-clean all          # run the "all" cleanup after one confirmation
 alfy-clean -d 3         # run one option by number (3 = Derived Data)
-alfy-clean --version    # prints: alfy-clean version 0.2.0
+alfy-clean --version    # prints: alfy-clean version 0.3.0
 alfy-clean --help
 ```
 
